@@ -1,0 +1,73 @@
+name: Verify workspace apps
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [scheduler, fieldnotes]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tester
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: workspace_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tester -d workspace_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgresql://tester:test-only@localhost:5432/workspace_test
+      WORKSPACE_EMAIL_PROVIDER: SendGrid
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - name: Install Wasp
+        run: npm install --global @wasp.sh/wasp-cli@0.26.1
+      - name: Choose app
+        shell: bash
+        run: |
+          if [[ "${{ matrix.app }}" == fieldnotes ]]; then
+            echo 'APP_DIR=examples/task-tracker' >> "$GITHUB_ENV"
+          else
+            echo 'APP_DIR=.' >> "$GITHUB_ENV"
+          fi
+      - name: Install dependencies
+        working-directory: ${{ env.APP_DIR }}
+        run: wasp install
+      - name: Build production app
+        working-directory: ${{ env.APP_DIR }}
+        run: wasp build
+      - name: Generate development SDK
+        working-directory: ${{ env.APP_DIR }}
+        run: wasp compile
+      - name: Verify scheduler migrations
+        if: matrix.app == 'scheduler'
+        run: |
+          npx prisma migrate deploy --schema=.wasp/out/db/schema.prisma
+          node tests/scheduler-migration.mjs
+      - name: Check organization source parity
+        if: matrix.app == 'fieldnotes'
+        working-directory: examples/task-tracker
+        run: node scripts/check-module.mjs
+      - name: Run PostgreSQL integration tests
+        working-directory: ${{ env.APP_DIR }}
+        run: npx vitest run --config tests/vitest.config.ts

@@ -2,6 +2,8 @@
 
 A reference app built on [Open SaaS](https://github.com/wasp-lang/open-saas/tree/5bcfcd949120161fb8d7accba466076efe4309d2). A user can own one workspace, belong to another, and switch between them. Each workspace has its own members, invitations, projects and shared files. The app uses Wasp's email authentication and operations, React, Prisma and PostgreSQL.
 
+[Read the walkthrough](docs/walkthrough.md) for a concrete task-sharing flow, background permission checks, the Wasp integration points and verification limits.
+
 ## Team scheduler
 
 The original Open SaaS AI Day Scheduler at `/demo-app` stored tasks and saved plans by user. The [scheduler migration](migrations/20261130040000_team_scheduler/migration.sql) gives each existing user a new **Personal scheduler** workspace with that user as its sole owner. It assigns their tasks and saved plans to that workspace, preserving record IDs, authors, timestamps, durations, completion states and plan contents. Existing team memberships stay intact.
