@@ -1,5 +1,10 @@
-import { action, page, query, route, type Spec } from "@wasp.sh/spec";
+import { action, job, page, query, route, type Spec } from "@wasp.sh/spec";
 
+import {
+  processScheduleQueue,
+  queueSchedule,
+  latestScheduleRequest,
+} from "./jobs" with { type: "ref" };
 import { DemoAppPage } from "./DemoAppPage" with { type: "ref" };
 import {
   createTask,
@@ -13,6 +18,15 @@ import {
 export const demoAiAppSpec: Spec = [
   route("DemoAppRoute", "/demo-app", page(DemoAppPage, { authRequired: true })),
 
+  job(processScheduleQueue, {
+    executor: "PgBoss",
+    schedule: { cron: "* * * * *" },
+    entities: ["ScheduleRequest"],
+  }),
+  action(queueSchedule, { entities: ["ScheduleRequest", "User"] }),
+  query(latestScheduleRequest, {
+    entities: ["ScheduleRequest", "Organization", "OrganizationMembership"],
+  }),
   query(getGptResponses, {
     entities: ["Organization", "OrganizationMembership", "GptResponse"],
   }),

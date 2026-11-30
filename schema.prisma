@@ -8,9 +8,10 @@ generator client {
 }
 
 model User {
-  memberships OrganizationMembership[]
-  id          String                   @id @default(uuid())
-  createdAt   DateTime                 @default(now())
+  scheduleRequests ScheduleRequest[]
+  memberships      OrganizationMembership[]
+  id               String                   @id @default(uuid())
+  createdAt        DateTime                 @default(now())
 
   email    String? @unique
   username String? @unique
@@ -135,19 +136,20 @@ enum OrgRole {
 }
 
 model Organization {
-  tasks     Task[]
-  schedules GptResponse[]
-  files     WorkspaceFile[]
-  slug      String                   @unique
-  createdAt DateTime                 @default(now())
-  updatedAt DateTime                 @default(now()) @updatedAt
-  id        String                   @id @default(uuid())
-  name      String
-  archived  Boolean                  @default(false)
-  members   OrganizationMembership[]
-  projects  OrgProject[]
-  invites   OrgInvitation[]
-  events    OrgEvent[]
+  scheduleRequests ScheduleRequest[]
+  tasks            Task[]
+  schedules        GptResponse[]
+  files            WorkspaceFile[]
+  slug             String                   @unique
+  createdAt        DateTime                 @default(now())
+  updatedAt        DateTime                 @default(now()) @updatedAt
+  id               String                   @id @default(uuid())
+  name             String
+  archived         Boolean                  @default(false)
+  members          OrganizationMembership[]
+  projects         OrgProject[]
+  invites          OrgInvitation[]
+  events           OrgEvent[]
 }
 
 model OrganizationMembership {
@@ -209,4 +211,29 @@ model WorkspaceFile {
   updatedAt    DateTime     @default(now()) @updatedAt
 
   @@index([orgId])
+}
+
+enum ScheduleRequestState {
+  QUEUED
+  RUNNING
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+model ScheduleRequest {
+  id           String               @id @default(uuid())
+  orgId        String
+  requesterId  String
+  hours        Float
+  charged      Boolean
+  state        ScheduleRequestState @default(QUEUED)
+  attempts     Int                  @default(0)
+  availableAt  DateTime             @default(now())
+  createdAt    DateTime             @default(now())
+  organization Organization         @relation(fields: [orgId], references: [id])
+  requester    User                 @relation(fields: [requesterId], references: [id])
+
+  @@index([state, availableAt])
+  @@index([orgId, requesterId, createdAt])
 }

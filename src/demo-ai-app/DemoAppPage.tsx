@@ -3,7 +3,8 @@ import { type Task } from "wasp/entities";
 import {
   createTask,
   deleteTask,
-  generateGptResponse,
+  queueSchedule,
+  latestScheduleRequest,
   getWorkspaceTasks,
   listWorkspaces,
   getGptResponses,
@@ -15,7 +16,7 @@ import { Link, routes } from "wasp/client/router";
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
 import { useSearchParams } from "react-router";
 import { generatedScheduleSchema } from "./schedule";
-import { useMemo, useState } from "react";
+import { useEffect, useRef, useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
   Card,
@@ -106,6 +107,18 @@ function NewTaskForm({ orgId }: { orgId: string }) {
   const [todaysHours, setTodaysHours] = useState<number>(8);
   const history = useQuery(getGptResponses, { orgId });
   const [selectedPlan, setSelectedPlan] = useState("");
+  const latest = useQuery(
+    latestScheduleRequest,
+    { orgId },
+    { refetchInterval: 3000 },
+  );
+  const retryKey = useRef<{ hours: number; id: string } | null>(null);
+  const refreshHistory = history.refetch;
+  useEffect(() => {
+    if (latest.data?.state === "COMPLETED") void refreshHistory();
+  }, [latest.data?.id, latest.data?.state, refreshHistory]);
+  const running =
+    latest.data?.state === "QUEUED" || latest.data?.state === "RUNNING";
   const saved =
     history.data?.find((p) => p.id === selectedPlan) ?? history.data?.[0];
   const response = useMemo(() => {
@@ -137,10 +150,15 @@ function NewTaskForm({ orgId }: { orgId: string }) {
   const handleGeneratePlan = async () => {
     try {
       setIsPlanGenerating(true);
-      await generateGptResponse({
+      if (retryKey.current?.hours !== todaysHours)
+        retryKey.current = { hours: todaysHours, id: crypto.randomUUID() };
+      await queueSchedule({
+        requestId: retryKey.current.id,
         orgId,
         hours: todaysHours,
       });
+      await latest.refetch();
+      retryKey.current = null;
       setSelectedPlan("");
     } catch (err) {
       const statusCode =
@@ -252,7 +270,7 @@ function NewTaskForm({ orgId }: { orgId: string }) {
 
       <Button
         type="button"
-        disabled={isPlanGenerating || !tasks?.length}
+        disabled={isPlanGenerating || running || !tasks?.length}
         onClick={() => handleGeneratePlan()}
         variant="default"
         size="default"
@@ -269,6 +287,20 @@ function NewTaskForm({ orgId }: { orgId: string }) {
         )}
       </Button>
 
+      {latest.data && (
+        <p role="status">
+          {
+            {
+              QUEUED: "Schedule queued.",
+              RUNNING: "Generating your schedule…",
+              FAILED: "Generation failed. Any reserved credit was refunded.",
+              CANCELLED:
+                "Generation cancelled. Any reserved credit was refunded.",
+              COMPLETED: "Schedule saved.",
+            }[latest.data.state]
+          }
+        </p>
+      )}
       {!!history.data?.length && (
         <div className="flex flex-col">
           <h3 className="text-foreground mb-4 text-lg font-semibold">
