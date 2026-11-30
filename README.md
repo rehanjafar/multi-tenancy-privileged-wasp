@@ -51,3 +51,11 @@ WORKSPACE_EMAIL_PROVIDER=SendGrid WORKSPACE_FROM_EMAIL=sender@example.org wasp b
 Configure a verified sender, SENDGRID_API_KEY and WASP_WEB_CLIENT_URL for deployment. The output is a reference implementation for review. Database row-level security, workspace billing, external identity provisioning and cross-service jobs require separate integration.
 
 Workspace links use a stable slug in the org query parameter. Renaming a workspace preserves existing links. Invitation links open a public landing page. In the same tab, the invitation survives sign-in and becomes available for explicit acceptance. New resource writers can import requireWorkspaceMemberForWrite from src/organizations/access.ts and call it inside their Prisma transaction before accessing organization-owned records. Existing organizations receive an ID-based slug in the metadata migration. Historical invitations have a nullable inviter because the earlier schema did not store one.
+
+## Shared files
+
+Each workspace can store 100 small files totaling 1 MiB, with a maximum of 48 KiB per file. Open **Shared files** to upload, download, replace or delete. This resource stores bytes in PostgreSQL, so content, quota and audit writes commit together. It works locally without S3 keys. Personal files in the starter retain their existing storage.
+
+Each download checks current membership and returns bytes in the operation response. Removing a member blocks future downloads. Copies already downloaded remain available to their recipients. Replace and delete requests include the last observed revision. When two members replace revision 1 concurrently, exactly one advances it to revision 2; the other gets a conflict. Revision numbers support conflict detection; only the latest content is retained.
+
+For the demo, invite a teammate to Harbour, upload a small manifest, and download it in their session. Keep the file list open while the owner removes the teammate. Attempt another download, then show the recorded membership change. Open the database tests to show how concurrent replacements and quota enforcement are checked.

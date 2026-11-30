@@ -166,3 +166,67 @@ test("concurrent ownership transfers preserve one owner and a stable link", asyn
     await db.orgEvent.count({ where: { orgId, action: "transfer" } }),
   ).toBe(1);
 });
+
+test("shared file downloads, revisions and quota follow the workspace boundary", async () => {
+  if (!new URL(process.env.DATABASE_URL!).pathname.endsWith("_test"))
+    throw Error("Disposable test database required");
+  const { saveWorkspaceFile, downloadWorkspaceFile, deleteWorkspaceFile } =
+    await import("../src/organizations/files");
+  const accounts = await Promise.all(
+    [1, 2, 3].map(async () => {
+      const email = randomUUID() + "@example.test";
+      const u = await db.user.create({ data: { email } });
+      return {
+        user: {
+          id: u.id,
+          identities: { email: { id: email, isEmailVerified: true } },
+        },
+      };
+    }),
+  );
+  const [owner, member, outsider] = accounts;
+  const orgId = (await changeWorkspace(
+    { op: "create", name: "Harbour" },
+    owner,
+  ))!.workspaceId;
+  await db.organizationMembership.create({
+    data: { orgId, userId: member.user.id, role: "MEMBER" },
+  });
+  const input = {
+    orgId,
+    name: "manifest.txt",
+    content: Buffer.from("Inventory").toString("base64"),
+  };
+  await saveWorkspaceFile(input, owner);
+  const file = (await workspaceDetails({ orgId }, member)).files[0];
+  expect(file).not.toHaveProperty("content");
+  const ref = { orgId, id: file.id };
+  expect((await downloadWorkspaceFile(ref, member)).content).toBe(
+    input.content,
+  );
+  await expect(downloadWorkspaceFile(ref, outsider)).rejects.toMatchObject({
+    statusCode: 404,
+  });
+  const replace = { ...input, replaces: { id: file.id, revision: 1 } };
+  const outcomes = await Promise.allSettled([
+    saveWorkspaceFile(replace, owner),
+    saveWorkspaceFile(replace, member),
+  ]);
+  expect(outcomes.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+  await expect(
+    deleteWorkspaceFile({ ...ref, revision: 1 }, owner),
+  ).rejects.toMatchObject({ statusCode: 409 });
+  await changeWorkspace({ op: "remove", orgId, id: member.user.id }, owner);
+  await expect(downloadWorkspaceFile(ref, member)).rejects.toMatchObject({
+    statusCode: 404,
+  });
+  const block = { ...input, content: Buffer.alloc(49152).toString("base64") };
+  for (let i = 0; i < 21; i++) await saveWorkspaceFile(block, owner);
+  await expect(saveWorkspaceFile(block, owner)).rejects.toMatchObject({
+    statusCode: 409,
+  });
+  await deleteWorkspaceFile({ ...ref, revision: 2 }, owner);
+  await expect(downloadWorkspaceFile(ref, owner)).rejects.toMatchObject({
+    statusCode: 404,
+  });
+});
