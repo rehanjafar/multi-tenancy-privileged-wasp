@@ -121,3 +121,48 @@ test("membership, invitation lifecycle, tenant separation and ownership", async 
     changeWorkspace({ op: "addProject", orgId, name: "Closed" }, b),
   ).rejects.toThrow();
 });
+
+test("concurrent ownership transfers preserve one owner and a stable link", async () => {
+  if (!new URL(process.env.DATABASE_URL!).pathname.endsWith("_test"))
+    throw Error("Disposable test database required");
+  const actors = await Promise.all(
+    Array.from({ length: 3 }, async () => {
+      const email = randomUUID() + "@example.test";
+      const user = await db.user.create({ data: { email } });
+      return {
+        user: {
+          id: user.id,
+          identities: { email: { id: email, isEmailVerified: true } },
+        },
+      };
+    }),
+  );
+  const [owner, first, second] = actors;
+  await changeWorkspace({ op: "create", name: "North Harbour" }, owner);
+  const membership = await db.organizationMembership.findFirstOrThrow({
+    where: { userId: owner.user.id },
+  });
+  const orgId = membership.orgId;
+  await db.organizationMembership.createMany({
+    data: [first, second].map(({ user }) => ({
+      orgId,
+      userId: user.id,
+      role: "MEMBER",
+    })),
+  });
+  const before = await workspaceDetails({ orgId }, owner);
+  await changeWorkspace({ op: "rename", orgId, name: "South Harbour" }, owner);
+  expect((await workspaceDetails({ orgId }, owner)).slug).toBe(before.slug);
+  const outcomes = await Promise.allSettled(
+    [first, second].map(({ user }) =>
+      changeWorkspace({ op: "transfer", orgId, id: user.id }, owner),
+    ),
+  );
+  expect(outcomes.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+  expect(
+    await db.organizationMembership.count({ where: { orgId, role: "OWNER" } }),
+  ).toBe(1);
+  expect(
+    await db.orgEvent.count({ where: { orgId, action: "transfer" } }),
+  ).toBe(1);
+});

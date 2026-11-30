@@ -49,3 +49,5 @@ WORKSPACE_EMAIL_PROVIDER=SendGrid WORKSPACE_FROM_EMAIL=sender@example.org wasp b
 ```
 
 Configure a verified sender, SENDGRID_API_KEY and WASP_WEB_CLIENT_URL for deployment. The output is a reference implementation for review. Database row-level security, workspace billing, external identity provisioning and cross-service jobs require separate integration.
+
+Workspace links use a stable slug in the org query parameter. Renaming a workspace preserves existing links. Invitation links open a public landing page. In the same tab, the invitation survives sign-in and becomes available for explicit acceptance. New resource writers can import requireWorkspaceMemberForWrite from src/organizations/access.ts and call it inside their Prisma transaction before accessing organization-owned records. Existing organizations receive an ID-based slug in the metadata migration. Historical invitations have a nullable inviter because the earlier schema did not store one.
