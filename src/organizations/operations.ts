@@ -279,7 +279,7 @@ export async function changeWorkspace(raw: Command, ctx: Session) {
   if (delivery) {
     try {
       const link = new URL(
-        "/workspaces",
+        "/workspace-invite",
         process.env.WASP_WEB_CLIENT_URL || "http://localhost:3000",
       );
       link.hash = "invite=" + delivery.token;

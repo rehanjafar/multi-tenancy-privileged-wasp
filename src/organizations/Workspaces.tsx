@@ -1,3 +1,4 @@
+import { pendingInvitationKey } from "./InvitationPage";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 import { useAuth } from "wasp/client/auth";
@@ -46,17 +47,22 @@ export function Workspaces() {
   const [message, show] = useState("");
   const [busy, setBusy] = useState(false);
   const orgId =
-    workspaces.data?.find((o) => o.id === params.get("org"))?.id ||
-    workspaces.data?.[0]?.id;
-  const token = new URLSearchParams(location.hash.slice(1)).get("invite");
+    workspaces.data?.find(
+      (o) => o.slug === params.get("org") || o.id === params.get("org"),
+    )?.id || workspaces.data?.[0]?.id;
+  const token =
+    new URLSearchParams(location.hash.slice(1)).get("invite") ||
+    sessionStorage.getItem(pendingInvitationKey);
   const run: Run = async (c) => {
     setBusy(true);
     show("");
     try {
       await changeWorkspace(c);
       await workspaces.refetch();
-      if (c.op === "accept")
+      if (c.op === "accept") {
+        sessionStorage.removeItem(pendingInvitationKey);
         history.replaceState(null, "", location.pathname + location.search);
+      }
       show("Saved");
     } catch (e) {
       show(e instanceof Error ? e.message : "Request failed");
@@ -82,11 +88,11 @@ export function Workspaces() {
           <label>
             Current workspace{" "}
             <select
-              value={orgId}
+              value={workspaces.data.find((o) => o.id === orgId)?.slug}
               onChange={(e) => setParams({ org: e.target.value })}
             >
               {workspaces.data.map((o) => (
-                <option value={o.id} key={o.id}>
+                <option value={o.slug} key={o.id}>
                   {o.name}
                 </option>
               ))}
