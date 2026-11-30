@@ -1,3 +1,4 @@
+import { WorkspaceFiles } from "./WorkspaceFiles";
 import { pendingInvitationKey } from "./InvitationPage";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
@@ -49,7 +50,7 @@ export function Workspaces() {
   const orgId =
     workspaces.data?.find(
       (o) => o.slug === params.get("org") || o.id === params.get("org"),
-    )?.id || workspaces.data?.[0]?.id;
+    )?.id || (!params.has("org") ? workspaces.data?.[0]?.id : undefined);
   const token =
     new URLSearchParams(location.hash.slice(1)).get("invite") ||
     sessionStorage.getItem(pendingInvitationKey);
@@ -57,11 +58,17 @@ export function Workspaces() {
     setBusy(true);
     show("");
     try {
-      await changeWorkspace(c);
-      await workspaces.refetch();
+      const destination = await changeWorkspace(c);
+      const refreshed = await workspaces.refetch();
       if (c.op === "accept") {
         sessionStorage.removeItem(pendingInvitationKey);
         history.replaceState(null, "", location.pathname + location.search);
+      }
+      if (destination?.workspaceId) {
+        const workspace = refreshed.data?.find(
+          (o) => o.id === destination.workspaceId,
+        );
+        setParams({ org: workspace?.slug || destination.workspaceId });
       }
       show("Saved");
     } catch (e) {
@@ -88,9 +95,14 @@ export function Workspaces() {
           <label>
             Current workspace{" "}
             <select
-              value={workspaces.data.find((o) => o.id === orgId)?.slug}
+              value={workspaces.data.find((o) => o.id === orgId)?.slug ?? ""}
               onChange={(e) => setParams({ org: e.target.value })}
             >
+              {!orgId && (
+                <option value="" disabled>
+                  Choose workspace
+                </option>
+              )}
               {workspaces.data.map((o) => (
                 <option value={o.slug} key={o.id}>
                   {o.name}
@@ -99,6 +111,9 @@ export function Workspaces() {
             </select>
           </label>
         ) : null}
+        {params.has("org") && !orgId && !workspaces.isLoading && (
+          <p>Workspace unavailable.</p>
+        )}
         {orgId && <Details key={orgId} orgId={orgId} run={run} />}
       </fieldset>
     </main>
@@ -135,6 +150,7 @@ function Details({ orgId, run }: { orgId: string; run: Run }) {
           </button>
         </article>
       ))}
+      <WorkspaceFiles orgId={orgId} files={data.files} refresh={refetch} />
       <h2>Members</h2>
       {data.members.map((m) => (
         <article key={m.userId}>

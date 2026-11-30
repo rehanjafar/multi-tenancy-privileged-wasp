@@ -138,7 +138,7 @@ export async function changeWorkspace(raw: Command, ctx: Session) {
         },
       });
       await log(organization.id, user.id);
-      return;
+      return { workspaceId: organization.id };
     }
     if (c.op === "accept") {
       const digest = hash(c.token);
@@ -173,7 +173,7 @@ export async function changeWorkspace(raw: Command, ctx: Session) {
         data: { status: "accepted" },
       });
       await log(invite.orgId, user.id);
-      return;
+      return { workspaceId: invite.orgId };
     }
     const { orgId } = c;
     const member = await requireWorkspaceMemberForWrite(db, orgId, user.id);
@@ -286,7 +286,8 @@ export async function changeWorkspace(raw: Command, ctx: Session) {
     }
     await log(orgId, target);
   });
-  if (delivery) {
+  if (delivery?.workspaceId) return { workspaceId: delivery.workspaceId };
+  if (delivery?.token) {
     try {
       const link = new URL(
         "/workspace-invite",
