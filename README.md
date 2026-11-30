@@ -8,6 +8,16 @@ The original Open SaaS AI Day Scheduler at `/demo-app` stored tasks and saved pl
 
 Open **AI Day Scheduler** at `/demo-app` and select a workspace. Every active member can add, complete, edit the duration of, and delete its tasks. Generating a schedule sends the selected workspace’s task descriptions and durations to OpenAI, bills the requesting account under its existing subscription or credit rules, and saves the plan for the team. The **Generated at** selector opens earlier plans. To collaborate on migrated tasks, invite a colleague into that personal workspace. A newly registered user can create or join a workspace through the management link.
 
+### Background generation
+
+**Generate Schedule** reserves the requester’s credit when applicable and records a durable request. The server takes the requester ID from the authenticated session. The queue stores the workspace, requester and hours. Task text is loaded at execution. A member can check their latest request in the scheduler after closing and reopening the page.
+
+Wasp runs the [pg-boss worker](src/demo-ai-app/jobs.ts) once per minute while the backend is running. Each sweep picks up to eight due requests. The worker checks current membership and archive status under the same workspace lock used for member removal, first when loading tasks and again before saving the plan. Losing access cancels the request and refunds any reserved credit. An external provider call already in progress can finish.
+
+A repeated submission with the same request ID, requester, hours and workspace reuses the original request. Failed generation becomes eligible again after one minute. An interrupted worker can be replaced after a ten-minute lease. After three unsuccessful attempts the request fails and any reserved credit is refunded. A replacement can call the provider again, but only the current attempt can publish a plan. Publication and completion commit together. The original synchronous operation remains available for existing callers.
+
+To upgrade a database already running the team scheduler, apply the fifth migration, `20261130050000_schedule_requests`, before starting the updated server. It adds request storage and indexes. Keep a backend process running for scheduled dispatch.
+
 ### Upgrade an existing scheduler database
 
 These steps apply to deployments with this repository’s first three migrations recorded. A fork with its own Prisma migration history needs a schema comparison and a migration tailored to its baseline.
@@ -72,9 +82,11 @@ Organization creation inserts the owner membership in the same transaction. Owne
 
 ## Verification
 
-The Wasp production build passed. All four migrations applied to a fresh PostgreSQL database. The three [organization integration tests](tests/organizations.test.ts) passed. They call the actual operations with supplied authentication contexts and a fake email transport. They cover workspace isolation, membership removal, invitation expiry and reuse, simultaneous invitation acceptance and ownership transfer, and file revocation, quotas and conflicting updates.
+The Wasp production build passed. All five migrations applied to a fresh PostgreSQL database. The three [organization integration tests](tests/organizations.test.ts) passed. They call the actual operations with supplied authentication contexts and a fake email transport. They cover workspace isolation, membership removal, invitation expiry and reuse, simultaneous invitation acceptance and ownership transfer, and file revocation, quotas and conflicting updates.
 
 The [scheduler operations test](tests/scheduler.test.ts) passed with a mocked OpenAI response. It checks shared editing, private task isolation, saved history, credit charging, and a refund when membership is revoked during generation. The [migration rehearsal](tests/scheduler-migration.mjs) starts from the prior three migrations in an isolated PostgreSQL schema, seeds personal records and an existing team, injects a failure, and deploys the upgrade twice. It checks that each legacy record retains its original fields and is visible only in its owner’s new workspace at cutover.
+
+Seven [queue integration cases](tests/jobs.test.ts) cover authentication, duplicate submissions, workspace isolation, revocation before and during execution, archive, worker replacement, retry exhaustion and credit handling. The separate [dispatch smoke test](tests/queue-dispatch.mjs) exercises the generated HTTP routes and the registered pg-boss schedule. To reproduce it, start a dedicated local backend on a migrated disposable `_test` database with `OPENAI_BASE_URL=http://127.0.0.1:36896/v1` and a dummy API key. In another shell, set the same `DATABASE_URL` and `TEST_SERVER_URL` to the local backend origin, then run `node tests/queue-dispatch.mjs`. The test starts the provider stub itself and waits for the worker’s scheduled tick.
 
 An earlier browser smoke check covered signup, local email verification, login, workspace creation and project creation. The full two-profile invitation and file walkthrough above remains a manual check.
 
