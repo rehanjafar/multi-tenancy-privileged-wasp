@@ -127,6 +127,7 @@ enum OrgRole {
 }
 
 model Organization {
+  files     WorkspaceFile[]
   slug      String                   @unique
   createdAt DateTime                 @default(now())
   updatedAt DateTime                 @default(now()) @updatedAt
@@ -185,4 +186,17 @@ model OrgEvent {
   organization Organization @relation(fields: [orgId], references: [id])
 
   @@index([orgId, at])
+}
+
+model WorkspaceFile {
+  id           String       @id @default(uuid())
+  orgId        String
+  organization Organization @relation(fields: [orgId], references: [id])
+  name         String
+  content      Bytes
+  bytes        Int
+  revision     Int          @default(1)
+  updatedAt    DateTime     @default(now()) @updatedAt
+
+  @@index([orgId])
 }

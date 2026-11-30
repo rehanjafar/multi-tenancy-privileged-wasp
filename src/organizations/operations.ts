@@ -65,6 +65,16 @@ export async function workspaceDetails(args: { orgId: string }, ctx: Session) {
           members: { some: { userId } },
         },
         include: {
+          files: {
+            select: {
+              id: true,
+              name: true,
+              bytes: true,
+              revision: true,
+              updatedAt: true,
+            },
+            orderBy: { name: "asc" },
+          },
           projects: { orderBy: { name: "asc" } },
           members: {
             select: {
