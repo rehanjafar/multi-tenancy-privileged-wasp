@@ -38,19 +38,25 @@ model ProcessedWebhookEvent {
 }
 
 model GptResponse {
-  id        String   @id @default(uuid())
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  orgId        String
+  organization Organization @relation(fields: [orgId], references: [id])
+  id           String       @id @default(uuid())
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
 
   user   User   @relation(fields: [userId], references: [id])
   userId String
 
   content String
+
+  @@index([orgId])
 }
 
 model Task {
-  id        String   @id @default(uuid())
-  createdAt DateTime @default(now())
+  orgId        String
+  organization Organization @relation(fields: [orgId], references: [id])
+  id           String       @id @default(uuid())
+  createdAt    DateTime     @default(now())
 
   user   User   @relation(fields: [userId], references: [id])
   userId String
@@ -58,6 +64,8 @@ model Task {
   description String
   time        String  @default("1")
   isDone      Boolean @default(false)
+
+  @@index([orgId])
 }
 
 model File {
@@ -127,6 +135,8 @@ enum OrgRole {
 }
 
 model Organization {
+  tasks     Task[]
+  schedules GptResponse[]
   files     WorkspaceFile[]
   slug      String                   @unique
   createdAt DateTime                 @default(now())
