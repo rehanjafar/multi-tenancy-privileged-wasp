@@ -1,11 +1,11 @@
 import OpenAI from "openai";
 import type { GptResponse, Task, User } from "wasp/entities";
-import { env, HttpError } from "wasp/server";
+import { env, HttpError, prisma } from "wasp/server";
 import type {
   CreateTask,
   DeleteTask,
   GenerateGptResponse,
-  GetAllTasksByUser,
+  GetWorkspaceTasks,
   GetGptResponses,
   UpdateTask,
 } from "wasp/server/operations";
@@ -14,83 +14,140 @@ import { SubscriptionStatus } from "../payment/plans";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
 import { GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
+import { requireWorkspaceMemberForWrite } from "../organizations/access";
+
 const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
 
-//#region Actions
-const generateGptResponseInputSchema = z.object({
-  hours: z.number(),
+const scope = z.object({ orgId: z.uuid() });
+const taskKey = scope.extend({ id: z.string().nonempty() });
+const generation = scope.extend({ hours: z.number().min(1).max(24) });
+const creation = scope.extend({ description: z.string().trim().nonempty() });
+const update = taskKey.extend({
+  time: z.string().optional(),
+  isDone: z.boolean().optional(),
 });
+type Session = { user?: { id: string } | null };
+function actor(ctx: Session) {
+  if (!ctx.user) throw new HttpError(401);
+  return ctx.user.id;
+}
 
-type GenerateGptResponseInput = z.infer<typeof generateGptResponseInputSchema>;
+function visibleWorkspace(input: z.infer<typeof scope>, ctx: Session) {
+  const { orgId } = ensureArgsSchemaOrThrowHttpError(scope, input);
+  return {
+    orgId,
+    organization: {
+      archived: false,
+      members: { some: { userId: actor(ctx) } },
+    },
+  };
+}
+
+export const getWorkspaceTasks: GetWorkspaceTasks<
+  z.infer<typeof scope>,
+  Task[]
+> = (input, ctx) =>
+  prisma.task.findMany({
+    where: visibleWorkspace(input, ctx),
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+  });
+
+export const getGptResponses: GetGptResponses<
+  z.infer<typeof scope>,
+  GptResponse[]
+> = (input, ctx) =>
+  prisma.gptResponse.findMany({
+    where: visibleWorkspace(input, ctx),
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+  });
+
+export const createTask: CreateTask<z.infer<typeof creation>, Task> = async (
+  input,
+  ctx,
+) => {
+  const userId = actor(ctx);
+  const { orgId, description } = ensureArgsSchemaOrThrowHttpError(
+    creation,
+    input,
+  );
+  return prisma.$transaction(async (db) => {
+    await requireWorkspaceMemberForWrite(db, orgId, userId);
+    return db.task.create({ data: { orgId, userId, description } });
+  });
+};
+
+export const updateTask: UpdateTask<z.infer<typeof update>, Task> = async (
+  input,
+  ctx,
+) => {
+  const userId = actor(ctx);
+  const { orgId, id, ...data } = ensureArgsSchemaOrThrowHttpError(
+    update,
+    input,
+  );
+  return prisma.$transaction(async (db) => {
+    await requireWorkspaceMemberForWrite(db, orgId, userId);
+    const { count } = await db.task.updateMany({ where: { orgId, id }, data });
+    if (!count) throw new HttpError(404, "Task unavailable");
+    return db.task.findUniqueOrThrow({ where: { id } });
+  });
+};
+
+export const deleteTask: DeleteTask<z.infer<typeof taskKey>, Task> = async (
+  input,
+  ctx,
+) => {
+  const userId = actor(ctx);
+  const { orgId, id } = ensureArgsSchemaOrThrowHttpError(taskKey, input);
+  return prisma.$transaction(async (db) => {
+    await requireWorkspaceMemberForWrite(db, orgId, userId);
+    const task = await db.task.findFirst({ where: { orgId, id } });
+    if (!task) throw new HttpError(404, "Task unavailable");
+    return db.task.delete({ where: { id, orgId } });
+  });
+};
 
 export const generateGptResponse: GenerateGptResponse<
-  GenerateGptResponseInput,
+  z.infer<typeof generation>,
   GeneratedSchedule
-> = async (rawArgs, context) => {
-  if (!context.user) {
-    throw new HttpError(
-      401,
-      "Only authenticated users are allowed to perform this operation",
-    );
-  }
-
-  const { hours } = ensureArgsSchemaOrThrowHttpError(
-    generateGptResponseInputSchema,
-    rawArgs,
-  );
-
-  // Users without an active subscription pay one credit per generated plan.
-  // We reserve the credit before calling OpenAI, so users without credits
-  // never reach it. The conditional update is atomic, which stops concurrent
-  // requests from spending more credits than the user has.
-  // If anything fails afterwards, we refund the credit.
-  const shouldChargeCredit = !isUserSubscribed(context.user);
-  if (shouldChargeCredit) {
-    const { count: reservedCredits } = await context.entities.User.updateMany({
-      where: { id: context.user.id, credits: { gt: 0 } },
-      data: { credits: { decrement: 1 } },
+> = async (input, ctx) => {
+  const userId = actor(ctx);
+  const { orgId, hours } = ensureArgsSchemaOrThrowHttpError(generation, input);
+  const { tasks, charged } = await prisma.$transaction(async (db) => {
+    await requireWorkspaceMemberForWrite(db, orgId, userId);
+    const requester = await db.user.findUniqueOrThrow({
+      where: { id: userId },
     });
-    if (reservedCredits === 0) {
-      throw new HttpError(
-        402,
-        "User has no subscription and is out of credits",
-      );
+    const charged = !isUserSubscribed(requester);
+    if (charged) {
+      const { count } = await db.user.updateMany({
+        where: { id: userId, credits: { gt: 0 } },
+        data: { credits: { decrement: 1 } },
+      });
+      if (!count)
+        throw new HttpError(
+          402,
+          "User has no subscription and is out of credits",
+        );
     }
-  }
-
+    return { tasks: await db.task.findMany({ where: { orgId } }), charged };
+  });
   try {
-    const tasks = await context.entities.Task.findMany({
-      where: {
-        user: {
-          id: context.user.id,
-        },
-      },
+    const schedule = await generateScheduleWithGpt(tasks, hours);
+    if (!schedule) throw new HttpError(502, "Schedule generation failed");
+    await prisma.$transaction(async (db) => {
+      await requireWorkspaceMemberForWrite(db, orgId, userId);
+      await db.gptResponse.create({
+        data: { userId, orgId, content: JSON.stringify(schedule) },
+      });
     });
-
-    console.log("Calling open AI api");
-    const generatedSchedule = await generateScheduleWithGpt(tasks, hours);
-    if (generatedSchedule === null) {
-      throw new HttpError(
-        500,
-        "Encountered a problem in communication with OpenAI",
-      );
-    }
-
-    await context.entities.GptResponse.create({
-      data: {
-        user: { connect: { id: context.user.id } },
-        content: JSON.stringify(generatedSchedule),
-      },
-    });
-
-    return generatedSchedule;
+    return schedule;
   } catch (error) {
-    if (shouldChargeCredit) {
-      await context.entities.User.update({
-        where: { id: context.user.id },
+    if (charged)
+      await prisma.user.update({
+        where: { id: userId },
         data: { credits: { increment: 1 } },
       });
-    }
     throw error;
   }
 };
@@ -101,141 +158,6 @@ function isUserSubscribed(user: User) {
     user.subscriptionStatus === SubscriptionStatus.CancelAtPeriodEnd
   );
 }
-
-const createTaskInputSchema = z.object({
-  description: z.string().nonempty(),
-});
-
-type CreateTaskInput = z.infer<typeof createTaskInputSchema>;
-
-export const createTask: CreateTask<CreateTaskInput, Task> = async (
-  rawArgs,
-  context,
-) => {
-  if (!context.user) {
-    throw new HttpError(401);
-  }
-
-  const { description } = ensureArgsSchemaOrThrowHttpError(
-    createTaskInputSchema,
-    rawArgs,
-  );
-
-  const task = await context.entities.Task.create({
-    data: {
-      description,
-      user: { connect: { id: context.user.id } },
-    },
-  });
-
-  return task;
-};
-
-const updateTaskInputSchema = z.object({
-  id: z.string().nonempty(),
-  isDone: z.boolean().optional(),
-  time: z.string().optional(),
-});
-
-type UpdateTaskInput = z.infer<typeof updateTaskInputSchema>;
-
-export const updateTask: UpdateTask<UpdateTaskInput, Task> = async (
-  rawArgs,
-  context,
-) => {
-  if (!context.user) {
-    throw new HttpError(401);
-  }
-
-  const { id, isDone, time } = ensureArgsSchemaOrThrowHttpError(
-    updateTaskInputSchema,
-    rawArgs,
-  );
-
-  const task = await context.entities.Task.update({
-    where: {
-      id,
-      user: {
-        id: context.user.id,
-      },
-    },
-    data: {
-      isDone,
-      time,
-    },
-  });
-
-  return task;
-};
-
-const deleteTaskInputSchema = z.object({
-  id: z.string().nonempty(),
-});
-
-type DeleteTaskInput = z.infer<typeof deleteTaskInputSchema>;
-
-export const deleteTask: DeleteTask<DeleteTaskInput, Task> = async (
-  rawArgs,
-  context,
-) => {
-  if (!context.user) {
-    throw new HttpError(401);
-  }
-
-  const { id } = ensureArgsSchemaOrThrowHttpError(
-    deleteTaskInputSchema,
-    rawArgs,
-  );
-
-  const task = await context.entities.Task.delete({
-    where: {
-      id,
-      user: {
-        id: context.user.id,
-      },
-    },
-  });
-
-  return task;
-};
-//#endregion
-
-//#region Queries
-export const getGptResponses: GetGptResponses<void, GptResponse[]> = async (
-  _args,
-  context,
-) => {
-  if (!context.user) {
-    throw new HttpError(401);
-  }
-  return context.entities.GptResponse.findMany({
-    where: {
-      user: {
-        id: context.user.id,
-      },
-    },
-  });
-};
-
-export const getAllTasksByUser: GetAllTasksByUser<void, Task[]> = async (
-  _args,
-  context,
-) => {
-  if (!context.user) {
-    throw new HttpError(401);
-  }
-  return context.entities.Task.findMany({
-    where: {
-      user: {
-        id: context.user.id,
-      },
-    },
-    orderBy: {
-      createdAt: "desc",
-    },
-  });
-};
-//#endregion
 
 async function generateScheduleWithGpt(
   tasks: Task[],

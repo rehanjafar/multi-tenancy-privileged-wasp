@@ -5,7 +5,7 @@ import {
   createTask,
   deleteTask,
   generateGptResponse,
-  getAllTasksByUser,
+  getWorkspaceTasks,
   getGptResponses,
   updateTask,
 } from "./operations" with { type: "ref" };
@@ -13,10 +13,14 @@ import {
 export const demoAiAppSpec: Spec = [
   route("DemoAppRoute", "/demo-app", page(DemoAppPage, { authRequired: true })),
 
-  query(getGptResponses, { entities: ["User", "GptResponse"] }),
+  query(getGptResponses, {
+    entities: ["Organization", "OrganizationMembership", "GptResponse"],
+  }),
   action(generateGptResponse, { entities: ["User", "Task", "GptResponse"] }),
 
-  query(getAllTasksByUser, { entities: ["Task"] }),
+  query(getWorkspaceTasks, {
+    entities: ["Organization", "OrganizationMembership", "Task"],
+  }),
   action(createTask, { entities: ["Task"] }),
   action(updateTask, { entities: ["Task"] }),
   action(deleteTask, { entities: ["Task"] }),

@@ -4,13 +4,17 @@ import {
   createTask,
   deleteTask,
   generateGptResponse,
-  getAllTasksByUser,
+  getWorkspaceTasks,
+  listWorkspaces,
+  getGptResponses,
   updateTask,
   useQuery,
 } from "wasp/client/operations";
 import { Link, routes } from "wasp/client/router";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
+import { useSearchParams } from "react-router";
+import { generatedScheduleSchema } from "./schedule";
 import { useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
@@ -33,6 +37,14 @@ import type {
 } from "./schedule";
 
 export function DemoAppPage() {
+  const teams = useQuery(listWorkspaces);
+  const [params, setParams] = useSearchParams();
+  const selected = params.get("org");
+  const team = selected
+    ? teams.data?.find((t) => t.slug === selected)
+    : teams.data?.length === 1
+      ? teams.data[0]
+      : undefined;
   return (
     <div className="py-10 lg:mt-10">
       <div className="mx-auto max-w-7xl px-6 lg:px-8">
@@ -42,100 +54,78 @@ export function DemoAppPage() {
           </h2>
         </div>
         <p className="text-muted-foreground mx-auto mt-6 max-w-2xl text-center text-lg leading-8">
-          This example app uses OpenAI's chat completions with function calling
-          to return a structured JSON object. Try it out, enter your day's
-          tasks, and let AI do the rest!
+          Plan the day together. Members can edit tasks and see saved schedules.
+          Generating a schedule uses the requesting account's subscription or
+          credits.
         </p>
-        {/* begin AI-powered Todo List */}
-        <Card className="bg-muted/10 my-8">
-          <CardContent className="mx-auto my-8 space-y-10 px-6 py-10 sm:w-[90%] md:w-[70%] lg:w-[50%]">
-            <NewTaskForm handleCreateTask={createTask} />
-          </CardContent>
-        </Card>
-        {/* end AI-powered Todo List */}
+        <label>
+          Workspace{" "}
+          <select
+            value={team?.slug ?? ""}
+            onChange={(e) => setParams({ org: e.target.value })}
+          >
+            <option value="" disabled>
+              Select a workspace
+            </option>
+            {teams.data?.map((t) => (
+              <option key={t.id} value={t.slug}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </label>{" "}
+        <Link to={routes.WorkspacesRoute.to}>
+          Manage workspaces and invitations
+        </Link>
+        {teams.isLoading ? (
+          <p>Loading workspaces…</p>
+        ) : teams.error ? (
+          <p role="alert">{teams.error.message}</p>
+        ) : !team ? (
+          <p>
+            {selected
+              ? "Workspace unavailable."
+              : teams.data?.length
+                ? "Choose a workspace to open its scheduler."
+                : "Create or join a workspace to start planning."}
+          </p>
+        ) : (
+          <Card className="bg-muted/10 my-8">
+            <CardContent className="mx-auto my-8 space-y-10 px-6 py-10 sm:w-[90%] md:w-[70%] lg:w-[50%]">
+              <NewTaskForm key={team.id} orgId={team.id} />
+            </CardContent>
+          </Card>
+        )}
       </div>
     </div>
   );
 }
 
-function NewTaskForm({
-  handleCreateTask,
-}: {
-  handleCreateTask: typeof createTask;
-}) {
+function NewTaskForm({ orgId }: { orgId: string }) {
   const [description, setDescription] = useState<string>("");
   const [todaysHours, setTodaysHours] = useState<number>(8);
-  const [response, setResponse] = useState<GeneratedSchedule | null>({
-    tasks: [
-      {
-        name: "Respond to emails",
-        priority: "high" as TaskPriority,
-      },
-      {
-        name: "Learn WASP",
-        priority: "low" as TaskPriority,
-      },
-      {
-        name: "Read a book",
-        priority: "medium" as TaskPriority,
-      },
-    ],
-    taskItems: [
-      {
-        description: "Read introduction and chapter 1",
-        time: 0.5,
-        taskName: "Read a book",
-      },
-      {
-        description: "Read chapter 2 and take notes",
-        time: 0.3,
-        taskName: "Read a book",
-      },
-      {
-        description: "Read chapter 3 and summarize key points",
-        time: 0.2,
-        taskName: "Read a book",
-      },
-      {
-        description: "Check and respond to important emails",
-        time: 1,
-        taskName: "Respond to emails",
-      },
-      {
-        description: "Organize and prioritize remaining emails",
-        time: 0.5,
-        taskName: "Respond to emails",
-      },
-      {
-        description: "Draft responses to urgent emails",
-        time: 0.5,
-        taskName: "Respond to emails",
-      },
-      {
-        description: "Watch tutorial video on WASP",
-        time: 0.5,
-        taskName: "Learn WASP",
-      },
-      {
-        description: "Complete online quiz on the basics of WASP",
-        time: 1.5,
-        taskName: "Learn WASP",
-      },
-      {
-        description: "Review quiz answers and clarify doubts",
-        time: 1,
-        taskName: "Learn WASP",
-      },
-    ],
-  });
+  const history = useQuery(getGptResponses, { orgId });
+  const [selectedPlan, setSelectedPlan] = useState("");
+  const saved =
+    history.data?.find((p) => p.id === selectedPlan) ?? history.data?.[0];
+  const response = useMemo(() => {
+    if (!saved) return null;
+    try {
+      return generatedScheduleSchema.parse(JSON.parse(saved.content));
+    } catch {
+      return null;
+    }
+  }, [saved]);
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
 
-  const { data: tasks, isLoading: isTasksLoading } =
-    useQuery(getAllTasksByUser);
+  const { data: tasks, isLoading: isTasksLoading } = useQuery(
+    getWorkspaceTasks,
+    { orgId },
+  );
 
   const handleSubmit = async () => {
     try {
-      await handleCreateTask({ description });
+      await createTask({ orgId, description });
       setDescription("");
     } catch (err) {
       const message =
@@ -147,12 +137,11 @@ function NewTaskForm({
   const handleGeneratePlan = async () => {
     try {
       setIsPlanGenerating(true);
-      const response = await generateGptResponse({
+      await generateGptResponse({
+        orgId,
         hours: todaysHours,
       });
-      if (response) {
-        setResponse(response);
-      }
+      setSelectedPlan("");
     } catch (err) {
       const statusCode =
         err && typeof err === "object" && "statusCode" in err
@@ -227,6 +216,7 @@ function NewTaskForm({
               <Todo
                 key={task.id}
                 id={task.id}
+                orgId={orgId}
                 isDone={task.isDone}
                 description={task.description}
                 time={task.time}
@@ -262,7 +252,7 @@ function NewTaskForm({
 
       <Button
         type="button"
-        disabled={isPlanGenerating || tasks?.length === 0}
+        disabled={isPlanGenerating || !tasks?.length}
         onClick={() => handleGeneratePlan()}
         variant="default"
         size="default"
@@ -279,23 +269,41 @@ function NewTaskForm({
         )}
       </Button>
 
-      {!!response && (
+      {!!history.data?.length && (
         <div className="flex flex-col">
           <h3 className="text-foreground mb-4 text-lg font-semibold">
-            Today's Schedule
+            Saved schedules
           </h3>
-          <Schedule schedule={response} />
+          <label>
+            Generated at{" "}
+            <select
+              value={saved?.id}
+              onChange={(e) => setSelectedPlan(e.target.value)}
+            >
+              {history.data.map((plan) => (
+                <option key={plan.id} value={plan.id}>
+                  {new Date(plan.createdAt).toLocaleString()}
+                </option>
+              ))}
+            </select>
+          </label>
+          {response ? (
+            <Schedule key={saved?.id} schedule={response} />
+          ) : (
+            <p>This saved schedule has an unrecognized format.</p>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-type TodoProps = Pick<Task, "id" | "isDone" | "description" | "time">;
+type TodoProps = Pick<Task, "orgId" | "id" | "isDone" | "description" | "time">;
 
-function Todo({ id, isDone, description, time }: TodoProps) {
+function Todo({ orgId, id, isDone, description, time }: TodoProps) {
   const handleCheckboxChange = async (checked: boolean | "indeterminate") => {
     await updateTask({
+      orgId,
       id,
       isDone: checked === true,
     });
@@ -303,13 +311,14 @@ function Todo({ id, isDone, description, time }: TodoProps) {
 
   const handleTimeChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     await updateTask({
+      orgId,
       id,
       time: e.currentTarget.value,
     });
   };
 
   const handleDeleteClick = async () => {
-    await deleteTask({ id });
+    await deleteTask({ orgId, id });
   };
 
   return (
