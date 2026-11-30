@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { HttpError, prisma } from "wasp/server";
 import { emailSender } from "wasp/server/email";
@@ -47,7 +47,7 @@ type Tx = Prisma.TransactionClient;
 export async function listWorkspaces(_: void, ctx: Session) {
   return prisma.organization.findMany({
     where: { archived: false, members: { some: { userId: identity(ctx).id } } },
-    select: { id: true, name: true },
+    select: { id: true, name: true, slug: true },
     orderBy: { name: "asc" },
   });
 }
@@ -121,6 +121,7 @@ export async function changeWorkspace(raw: Command, ctx: Session) {
       const organization = await db.organization.create({
         data: {
           name: c.name,
+          slug: (c.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "workspace") + "-" + randomUUID(),
           members: { create: { userId: user.id, role: "OWNER" } },
         },
       });
@@ -217,6 +218,7 @@ export async function changeWorkspace(raw: Command, ctx: Session) {
           throw denied();
         const token = randomBytes(32).toString("hex");
         const data = {
+          inviterId: user.id,
           role: c.role,
           digest: hash(token),
           expires: new Date(Date.now() + 7 * 86400000),
