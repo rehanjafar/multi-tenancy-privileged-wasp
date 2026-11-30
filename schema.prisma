@@ -1,0 +1,182 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  memberships OrganizationMembership[]
+  id          String                   @id @default(uuid())
+  createdAt   DateTime                 @default(now())
+
+  email    String? @unique
+  username String? @unique
+  isAdmin  Boolean @default(false)
+
+  paymentProcessorUserId        String?   @unique
+  lemonSqueezyCustomerPortalUrl String? // You can delete this if you're not using Lemon Squeezy as your payments processor.
+  subscriptionStatus            String? // 'active', 'cancel_at_period_end', 'past_due', 'deleted'
+  subscriptionPlan              String? // 'hobby', 'pro'
+  datePaid                      DateTime?
+  credits                       Int       @default(3)
+
+  gptResponses        GptResponse[]
+  contactFormMessages ContactFormMessage[]
+  tasks               Task[]
+  files               File[]
+}
+
+model ProcessedWebhookEvent {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  paymentProcessorEventId String @unique // The payment processor's event id, e.g. `evt_...` for Stripe.
+  eventType               String // The payment processor's event type, e.g. `invoice.paid`.
+}
+
+model GptResponse {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
+
+  content String
+}
+
+model Task {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
+
+  description String
+  time        String  @default("1")
+  isDone      Boolean @default(false)
+}
+
+model File {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
+
+  name  String
+  type  String
+  s3Key String
+}
+
+model DailyStats {
+  id   Int      @id @default(autoincrement())
+  date DateTime @unique @default(now())
+
+  totalViews                Int    @default(0)
+  prevDayViewsChangePercent String @default("0")
+  userCount                 Int    @default(0)
+  paidUserCount             Int    @default(0)
+  userDelta                 Int    @default(0)
+  paidUserDelta             Int    @default(0)
+  totalRevenue              Float  @default(0)
+  totalProfit               Float  @default(0)
+
+  sources PageViewSource[]
+}
+
+model PageViewSource {
+  name String
+  date DateTime @default(now())
+
+  dailyStats   DailyStats? @relation(fields: [dailyStatsId], references: [id])
+  dailyStatsId Int?
+
+  visitors Int
+
+  @@id([date, name])
+}
+
+model Logs {
+  id        Int      @id @default(autoincrement())
+  createdAt DateTime @default(now())
+
+  message String
+  level   String
+}
+
+model ContactFormMessage {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id])
+  userId String
+
+  content   String
+  isRead    Boolean   @default(false)
+  repliedAt DateTime?
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+model Organization {
+  id       String                   @id @default(uuid())
+  name     String
+  archived Boolean                  @default(false)
+  members  OrganizationMembership[]
+  projects OrgProject[]
+  invites  OrgInvitation[]
+  events   OrgEvent[]
+}
+
+model OrganizationMembership {
+  orgId        String
+  userId       String
+  role         OrgRole
+  organization Organization @relation(fields: [orgId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@id([orgId, userId])
+  @@index([userId])
+}
+
+model OrgProject {
+  id           String       @id @default(uuid())
+  orgId        String
+  name         String
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId])
+}
+
+model OrgInvitation {
+  id           String       @id @default(uuid())
+  orgId        String
+  email        String
+  role         OrgRole
+  digest       String       @unique
+  expires      DateTime
+  status       String       @default("pending")
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@unique([orgId, email])
+}
+
+model OrgEvent {
+  id           String       @id @default(uuid())
+  orgId        String
+  actor        String
+  action       String
+  target       String
+  at           DateTime     @default(now())
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId, at])
+}

@@ -1,0 +1,7 @@
+node_modules/
+.wasp/
+.env
+.env.server
+.env.client
+dist/
+*.log
