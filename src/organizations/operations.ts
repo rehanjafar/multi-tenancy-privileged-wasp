@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import { lockWorkspace, requireWorkspaceMemberForWrite } from "./access";
 import { HttpError, prisma } from "wasp/server";
 import { emailSender } from "wasp/server/email";
 import { z } from "zod";
@@ -43,7 +43,7 @@ const command = z.discriminatedUnion("op", [
   org.extend({ op: z.literal("deleteProject"), id }),
 ]);
 type Command = z.infer<typeof command>;
-type Tx = Prisma.TransactionClient;
+
 export async function listWorkspaces(_: void, ctx: Session) {
   return prisma.organization.findMany({
     where: { archived: false, members: { some: { userId: identity(ctx).id } } },
@@ -103,10 +103,6 @@ export async function workspaceDetails(args: { orgId: string }, ctx: Session) {
     { isolationLevel: "RepeatableRead" },
   );
 }
-async function lock(db: Tx, orgId: string) {
-  // Serialize membership changes, invitation consumption and protected writes per workspace.
-  await db.$queryRaw`SELECT id FROM "Organization" WHERE id = ${orgId} FOR UPDATE`;
-}
 export async function changeWorkspace(raw: Command, ctx: Session) {
   const user = identity(ctx);
   const parsed = command.safeParse(raw);
@@ -121,7 +117,13 @@ export async function changeWorkspace(raw: Command, ctx: Session) {
       const organization = await db.organization.create({
         data: {
           name: c.name,
-          slug: (c.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "workspace") + "-" + randomUUID(),
+          slug:
+            (c.name
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-|-$/g, "") || "workspace") +
+            "-" +
+            randomUUID(),
           members: { create: { userId: user.id, role: "OWNER" } },
         },
       });
@@ -135,7 +137,7 @@ export async function changeWorkspace(raw: Command, ctx: Session) {
         select: { orgId: true },
       });
       if (!candidate) throw missing();
-      await lock(db, candidate.orgId);
+      await lockWorkspace(db, candidate.orgId);
       const invite = await db.orgInvitation.findFirst({
         where: {
           digest,
@@ -164,11 +166,7 @@ export async function changeWorkspace(raw: Command, ctx: Session) {
       return;
     }
     const { orgId } = c;
-    await lock(db, orgId);
-    const member = await db.organizationMembership.findFirst({
-      where: { orgId, userId: user.id, organization: { archived: false } },
-    });
-    if (!member) throw missing();
+    const member = await requireWorkspaceMemberForWrite(db, orgId, user.id);
     const owner = member.role === "OWNER",
       manager = member.role !== "MEMBER";
     let target = orgId;
