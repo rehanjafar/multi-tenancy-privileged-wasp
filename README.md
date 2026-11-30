@@ -2,6 +2,10 @@
 
 A reference app built on [Open SaaS](https://github.com/wasp-lang/open-saas/tree/5bcfcd949120161fb8d7accba466076efe4309d2). A user can own one workspace, belong to another, and switch between them. Each workspace has its own members, invitations, projects and shared files. The app uses Wasp's email authentication and operations, React, Prisma and PostgreSQL.
 
+## Second app
+
+[Fieldnotes](examples/task-tracker/README.md) installs the organization code in a standalone Wasp task tracker. The adoption example includes a personal-task baseline, a read-only migration preview, and a PostgreSQL rehearsal that preserves existing tasks and tests membership removal.
+
 ## Run locally
 
 Use Wasp CLI 0.26.1, Node 24.22.1 or later in the Node 24 line, and PostgreSQL. From the repository root:
