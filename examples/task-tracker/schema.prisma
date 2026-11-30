@@ -1,19 +1,109 @@
 datasource db {
   provider = "postgresql"
-  url = env("DATABASE_URL")
+  url      = env("DATABASE_URL")
 }
+
 generator client {
   provider = "prisma-client-js"
 }
+
 model User {
-  id String @id @default(uuid())
-  email String? @unique
-  tasks Task[]
+  id          String                   @id @default(uuid())
+  email       String?                  @unique
+  tasks       Task[]
+  memberships OrganizationMembership[]
 }
+
 model Task {
-  id String @id @default(uuid())
-  title String
-  done Boolean @default(false)
-  authorId String
-  author User @relation(fields:[authorId],references:[id])
+  id           String       @id @default(uuid())
+  orgId        String
+  organization Organization @relation(fields: [orgId], references: [id])
+  title        String
+  done         Boolean      @default(false)
+  authorId     String
+  author       User         @relation(fields: [authorId], references: [id])
+
+  @@index([orgId])
+}
+
+enum OrgRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+model Organization {
+  tasks     Task[]
+  files     WorkspaceFile[]
+  slug      String                   @unique
+  createdAt DateTime                 @default(now())
+  updatedAt DateTime                 @default(now()) @updatedAt
+  id        String                   @id @default(uuid())
+  name      String
+  archived  Boolean                  @default(false)
+  members   OrganizationMembership[]
+  projects  OrgProject[]
+  invites   OrgInvitation[]
+  events    OrgEvent[]
+}
+
+model OrganizationMembership {
+  orgId        String
+  userId       String
+  role         OrgRole
+  organization Organization @relation(fields: [orgId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@id([orgId, userId])
+  @@index([userId])
+}
+
+model OrgProject {
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @default(now()) @updatedAt
+  id           String       @id @default(uuid())
+  orgId        String
+  name         String
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId])
+}
+
+model OrgInvitation {
+  inviterId    String?
+  id           String       @id @default(uuid())
+  orgId        String
+  email        String
+  role         OrgRole
+  digest       String       @unique
+  expires      DateTime
+  status       String       @default("pending")
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@unique([orgId, email])
+}
+
+model OrgEvent {
+  id           String       @id @default(uuid())
+  orgId        String
+  actor        String
+  action       String
+  target       String
+  at           DateTime     @default(now())
+  organization Organization @relation(fields: [orgId], references: [id])
+
+  @@index([orgId, at])
+}
+
+model WorkspaceFile {
+  id           String       @id @default(uuid())
+  orgId        String
+  organization Organization @relation(fields: [orgId], references: [id])
+  name         String
+  content      Bytes
+  bytes        Int
+  revision     Int          @default(1)
+  updatedAt    DateTime     @default(now()) @updatedAt
+
+  @@index([orgId])
 }

@@ -1,0 +1,42 @@
+.workspace {
+  max-width: 64rem;
+  margin: 3rem auto;
+  padding: 1.5rem;
+}
+.workspace h1 {
+  font-size: 2.2rem;
+  font-weight: 650;
+}
+.workspace h2 {
+  font-size: 1.3rem;
+  font-weight: 600;
+  margin: 2rem 0 0.75rem;
+}
+.workspace article,
+.workspace form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0.65rem 0;
+}
+.workspace article {
+  border-bottom: 1px solid #8885;
+  padding-bottom: 0.5rem;
+}
+.workspace button,
+.workspace select,
+.workspace input {
+  border: 1px solid #8888;
+  border-radius: 0.35rem;
+  padding: 0.4rem 0.7rem;
+}
+.workspace button {
+  cursor: pointer;
+}
+.workspace button:hover {
+  background: #8882;
+}
+.workspace [role="status"] {
+  min-height: 1.6rem;
+}
