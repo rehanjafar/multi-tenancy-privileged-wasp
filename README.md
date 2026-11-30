@@ -2,6 +2,21 @@
 
 A reference app built on [Open SaaS](https://github.com/wasp-lang/open-saas/tree/5bcfcd949120161fb8d7accba466076efe4309d2). A user can own one workspace, belong to another, and switch between them. Each workspace has its own members, invitations, projects and shared files. The app uses Wasp's email authentication and operations, React, Prisma and PostgreSQL.
 
+## Team scheduler
+
+The original Open SaaS AI Day Scheduler at `/demo-app` stored tasks and saved plans by user. The [scheduler migration](migrations/20261130040000_team_scheduler/migration.sql) gives each existing user a new **Personal scheduler** workspace with that user as its sole owner. It assigns their tasks and saved plans to that workspace, preserving record IDs, authors, timestamps, durations, completion states and plan contents. Existing team memberships stay intact.
+
+Open **AI Day Scheduler** at `/demo-app` and select a workspace. Every active member can add, complete, edit the duration of, and delete its tasks. Generating a schedule sends the selected workspace’s task descriptions and durations to OpenAI, bills the requesting account under its existing subscription or credit rules, and saves the plan for the team. The **Generated at** selector opens earlier plans. To collaborate on migrated tasks, invite a colleague into that personal workspace. A newly registered user can create or join a workspace through the management link.
+
+### Upgrade an existing scheduler database
+
+These steps apply to deployments with this repository’s first three migrations recorded. A fork with its own Prisma migration history needs a schema comparison and a migration tailored to its baseline.
+
+1. Back up PostgreSQL and rehearse against a restored copy. Record the row counts of `User`, `Task`, `GptResponse` and `Organization`.
+2. Stop the old app and drain scheduler requests, including pending generation. The migration locks the legacy tables while it creates a private workspace per account and assigns the existing data. Run the release's generated Prisma migrations against the target database. From a source checkout with dependencies installed and `wasp compile` completed, use `npx prisma migrate deploy --schema=.wasp/out/db/schema.prisma` with the intended `DATABASE_URL`.
+3. Verify unchanged user, task and plan counts, and one additional organization per pre-upgrade user. Open the scheduler with a migrated account and check its tasks and previous plans before resuming traffic.
+4. If migration fails, inspect Prisma status and the database. The migration runs in one transaction. After confirming rollback and addressing the failure, mark the failed migration rolled back with Prisma before retrying. To revert a completed upgrade, restore the backup and previous app together during the write pause.
+
 ## Second app
 
 [Fieldnotes](examples/task-tracker/README.md) installs the organization code in a standalone Wasp task tracker. The adoption example includes a personal-task baseline, a read-only migration preview, and a PostgreSQL rehearsal that preserves existing tasks and tests membership removal.
@@ -57,7 +72,9 @@ Organization creation inserts the owner membership in the same transaction. Owne
 
 ## Verification
 
-The Wasp production build passed. All three migrations applied to a fresh PostgreSQL database, and the [three integration tests](tests/organizations.test.ts) passed. They call the actual operations with supplied authentication contexts and a fake email transport. They cover workspace isolation, membership removal, invitation expiry and reuse, simultaneous invitation acceptance and ownership transfer, and file revocation, quotas and conflicting updates.
+The Wasp production build passed. All four migrations applied to a fresh PostgreSQL database. The three [organization integration tests](tests/organizations.test.ts) passed. They call the actual operations with supplied authentication contexts and a fake email transport. They cover workspace isolation, membership removal, invitation expiry and reuse, simultaneous invitation acceptance and ownership transfer, and file revocation, quotas and conflicting updates.
+
+The [scheduler operations test](tests/scheduler.test.ts) passed with a mocked OpenAI response. It checks shared editing, private task isolation, saved history, credit charging, and a refund when membership is revoked during generation. The [migration rehearsal](tests/scheduler-migration.mjs) starts from the prior three migrations in an isolated PostgreSQL schema, seeds personal records and an existing team, injects a failure, and deploys the upgrade twice. It checks that each legacy record retains its original fields and is visible only in its owner’s new workspace at cutover.
 
 An earlier browser smoke check covered signup, local email verification, login, workspace creation and project creation. The full two-profile invitation and file walkthrough above remains a manual check.
 
@@ -68,6 +85,7 @@ export DATABASE_URL='postgresql://USER:PASSWORD@HOST:5432/organizations_test'
 wasp compile
 npx prisma migrate deploy --schema=.wasp/out/db/schema.prisma
 npx vitest run --config tests/vitest.config.ts
+node tests/scheduler-migration.mjs
 ```
 
 ## Production build
