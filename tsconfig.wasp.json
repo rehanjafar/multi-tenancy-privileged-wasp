@@ -18,5 +18,6 @@
     "lib": ["ES2025"],
     "types": ["node"]
   },
+  "exclude": ["examples"],
   "include": ["**/*.wasp.ts", ".wasp/out/types/spec"]
 }
