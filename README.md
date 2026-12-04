@@ -8,7 +8,7 @@ A reference app built on [Open SaaS](https://github.com/wasp-lang/open-saas/tree
 
 The original Open SaaS AI Day Scheduler at `/demo-app` stored tasks and saved plans by user. The [scheduler migration](migrations/20261130040000_team_scheduler/migration.sql) gives each existing user a new **Personal scheduler** workspace with that user as its sole owner. It assigns their tasks and saved plans to that workspace, preserving record IDs, authors, timestamps, durations, completion states and plan contents. Existing team memberships stay intact.
 
-Open **AI Day Scheduler** at `/demo-app` and select a workspace. Every active member can add, complete, edit the duration of, and delete its tasks. Generating a schedule sends the selected workspace’s task descriptions and durations to OpenAI, bills the requesting account under its existing subscription or credit rules, and saves the plan for the team. The **Generated at** selector opens earlier plans. To collaborate on migrated tasks, invite a colleague into that personal workspace. A newly registered user can create or join a workspace through the management link.
+Open **AI Day Scheduler** at `/demo-app` and select a workspace. Every active member can add, complete, edit the duration of, and delete its tasks. Durations are saved on Enter or when leaving the field and accept 0.5–24 hours in half-hour increments. Generating a schedule sends the selected workspace’s task descriptions and durations to OpenAI, bills the requesting account under its existing subscription or credit rules, and saves the plan for the team. The **Generated at** selector opens earlier plans. Checkmarks inside a generated plan are temporary; use the shared task list to save completion for the team. To collaborate on migrated tasks, invite a colleague into that personal workspace. A newly registered user can create or join a workspace through the management link.
 
 ### Background generation
 
@@ -51,7 +51,7 @@ wasp db migrate-dev
 wasp start
 ```
 
-Open the **client address printed by Wasp** on the machine running the app and go to `/signup`. The default development email provider prints verification and invitation messages in the terminal. Verify the account, sign in, and open `/workspaces`.
+Open the **client address printed by Wasp** on the machine running the app and go to `/signup`. The default development email provider prints verification and invitation messages in the terminal. Verify the account, sign in, and open `/workspaces`. Workspace management and editing scheduler tasks do not require OpenAI. To generate a schedule, set a valid `OPENAI_API_KEY` in `.env.server` and restart the app. Without a key, a generation request reports that the provider is not configured and does not debit credits.
 
 ## What you can do
 
@@ -84,11 +84,11 @@ Organization creation inserts the owner membership in the same transaction. Owne
 
 ## Verification
 
-The Wasp production build passed. All five migrations applied to a fresh PostgreSQL database. The three [organization integration tests](tests/organizations.test.ts) passed. They call the actual operations with supplied authentication contexts and a fake email transport. They cover workspace isolation, membership removal, invitation expiry and reuse, simultaneous invitation acceptance and ownership transfer, and file revocation, quotas and conflicting updates.
+All five migrations apply to a fresh PostgreSQL database. Use the production build command below to generate deployment artifacts. The three [organization integration tests](tests/organizations.test.ts) passed. They call the actual operations with supplied authentication contexts and a fake email transport. They cover workspace isolation, membership removal, invitation expiry and reuse, simultaneous invitation acceptance and ownership transfer, and file revocation, quotas and conflicting updates.
 
 The [scheduler operations test](tests/scheduler.test.ts) passed with a mocked OpenAI response. It checks shared editing, private task isolation, saved history, credit charging, and a refund when membership is revoked during generation. The [migration rehearsal](tests/scheduler-migration.mjs) starts from the prior three migrations in an isolated PostgreSQL schema, seeds personal records and an existing team, injects a failure, and deploys the upgrade twice. It checks that each legacy record retains its original fields and is visible only in its owner’s new workspace at cutover.
 
-Seven [queue integration cases](tests/jobs.test.ts) cover authentication, duplicate submissions, workspace isolation, revocation before and during execution, archive, worker replacement, retry exhaustion and credit handling. The separate [dispatch smoke test](tests/queue-dispatch.mjs) exercises the generated HTTP routes and the registered pg-boss schedule. To reproduce it, start a dedicated local backend on a migrated disposable `_test` database with `OPENAI_BASE_URL=http://127.0.0.1:36896/v1` and a dummy API key. In another shell, set the same `DATABASE_URL` and `TEST_SERVER_URL` to the local backend origin, then run `node tests/queue-dispatch.mjs`. The test starts the provider stub itself and waits for the worker’s scheduled tick.
+Eight [queue integration cases](tests/jobs.test.ts) cover authentication, duplicate submissions, workspace isolation, revocation before and during execution, archive, worker replacement, retry exhaustion and credit handling, including no charge when OpenAI is not configured. The separate [dispatch smoke test](tests/queue-dispatch.mjs) exercises the generated HTTP routes and the registered pg-boss schedule. To reproduce it, start a dedicated local backend on a migrated disposable `_test` database with `OPENAI_BASE_URL=http://127.0.0.1:36896/v1` and a dummy API key. In another shell, set the same `DATABASE_URL` and `TEST_SERVER_URL` to the local backend origin, then run `node tests/queue-dispatch.mjs`. The test starts the provider stub itself and waits for the worker’s scheduled tick.
 
 An earlier browser smoke check covered signup, local email verification, login, workspace creation and project creation. The full two-profile invitation and file walkthrough above remains a manual check.
 

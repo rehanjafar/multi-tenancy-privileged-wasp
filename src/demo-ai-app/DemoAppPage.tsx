@@ -15,7 +15,11 @@ import { Link, routes } from "wasp/client/router";
 
 import { ArrowRight, Loader2, Trash2 } from "lucide-react";
 import { useSearchParams } from "react-router";
-import { generatedScheduleSchema } from "./schedule";
+import {
+  generatedScheduleSchema,
+  isTaskDuration,
+  taskDuration,
+} from "./schedule";
 import { useEffect, useRef, useMemo, useState } from "react";
 import { Button } from "../client/components/ui/button";
 import {
@@ -131,19 +135,31 @@ function NewTaskForm({ orgId }: { orgId: string }) {
   }, [saved]);
   const [isPlanGenerating, setIsPlanGenerating] = useState<boolean>(false);
 
-  const { data: tasks, isLoading: isTasksLoading } = useQuery(
-    getWorkspaceTasks,
-    { orgId },
-  );
+  const {
+    data: tasks,
+    isLoading: isTasksLoading,
+    error: tasksError,
+  } = useQuery(getWorkspaceTasks, { orgId });
 
+  const addingTask = useRef(false);
+  const [isAddingTask, setIsAddingTask] = useState(false);
   const handleSubmit = async () => {
+    const text = description.trim();
+    if (!text || addingTask.current) return;
+    addingTask.current = true;
+    setIsAddingTask(true);
     try {
-      await createTask({ orgId, description });
+      await createTask({ orgId, description: text });
       setDescription("");
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Something went wrong";
-      window.alert("Error: " + message);
+      toast({
+        title: "Could not add task",
+        description: err instanceof Error ? err.message : "Try again.",
+        variant: "destructive",
+      });
+    } finally {
+      addingTask.current = false;
+      setIsAddingTask(false);
     }
   };
 
@@ -204,6 +220,8 @@ function NewTaskForm({ orgId }: { orgId: string }) {
             id="description"
             className="flex-1"
             placeholder="Enter task description"
+            aria-label="Task description"
+            disabled={isAddingTask}
             value={description}
             onChange={(e) => setDescription(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -215,7 +233,7 @@ function NewTaskForm({ orgId }: { orgId: string }) {
           <Button
             type="button"
             onClick={handleSubmit}
-            disabled={!description}
+            disabled={isAddingTask || !description.trim()}
             variant="default"
             size="default"
           >
@@ -225,10 +243,13 @@ function NewTaskForm({ orgId }: { orgId: string }) {
       </div>
 
       <div className="col-span-full space-y-10">
-        {isTasksLoading && (
-          <div className="text-muted-foreground">Loading...</div>
-        )}
-        {tasks! && tasks.length > 0 ? (
+        {isTasksLoading ? (
+          <div role="status" className="text-muted-foreground">
+            Loading tasks…
+          </div>
+        ) : tasksError ? (
+          <p role="alert">Could not load tasks. Refresh to try again.</p>
+        ) : tasks && tasks.length > 0 ? (
           <div className="space-y-4">
             {tasks.map((task: Task) => (
               <Todo
@@ -270,7 +291,14 @@ function NewTaskForm({ orgId }: { orgId: string }) {
 
       <Button
         type="button"
-        disabled={isPlanGenerating || running || !tasks?.length}
+        disabled={
+          isPlanGenerating ||
+          running ||
+          !!tasksError ||
+          !tasks?.length ||
+          todaysHours < 1 ||
+          todaysHours > 24
+        }
         onClick={() => handleGeneratePlan()}
         variant="default"
         size="default"
@@ -333,24 +361,42 @@ function NewTaskForm({ orgId }: { orgId: string }) {
 type TodoProps = Pick<Task, "orgId" | "id" | "isDone" | "description" | "time">;
 
 function Todo({ orgId, id, isDone, description, time }: TodoProps) {
-  const handleCheckboxChange = async (checked: boolean | "indeterminate") => {
-    await updateTask({
-      orgId,
-      id,
-      isDone: checked === true,
-    });
+  const [draftTime, setDraftTime] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const saving = useRef(false);
+
+  const mutate = async (change: () => Promise<unknown>) => {
+    if (saving.current) return;
+    saving.current = true;
+    setIsSaving(true);
+    try {
+      await change();
+    } catch (err) {
+      toast({
+        title: "Could not update task",
+        description: err instanceof Error ? err.message : "Try again.",
+        variant: "destructive",
+      });
+    } finally {
+      saving.current = false;
+      setIsSaving(false);
+    }
   };
 
-  const handleTimeChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    await updateTask({
-      orgId,
-      id,
-      time: e.currentTarget.value,
-    });
-  };
-
-  const handleDeleteClick = async () => {
-    await deleteTask({ orgId, id });
+  const saveDuration = async () => {
+    if (draftTime === null || saving.current) return;
+    if (draftTime !== time) {
+      if (!isTaskDuration(draftTime)) {
+        toast({
+          title: "Enter a duration from 0.5 to 24 hours",
+          description: "Use half-hour increments.",
+          variant: "destructive",
+        });
+      } else {
+        await mutate(() => updateTask({ orgId, id, time: draftTime }));
+      }
+    }
+    setDraftTime(null);
   };
 
   return (
@@ -360,7 +406,15 @@ function Todo({ orgId, id, isDone, description, time }: TodoProps) {
           <div className="flex items-center gap-3">
             <Checkbox
               checked={isDone}
-              onCheckedChange={handleCheckboxChange}
+              aria-label={`Mark ${description} ${
+                isDone ? "incomplete" : "complete"
+              }`}
+              disabled={isSaving}
+              onCheckedChange={(checked) =>
+                void mutate(() =>
+                  updateTask({ orgId, id, isDone: checked === true }),
+                )
+              }
               className="data-[state=checked]:bg-primary data-[state=checked]:border-primary"
             />
             <span
@@ -373,15 +427,20 @@ function Todo({ orgId, id, isDone, description, time }: TodoProps) {
           </div>
           <div className="flex items-center gap-2">
             <Input
-              id="time"
+              aria-label={`Hours for ${description}`}
               type="number"
-              min={0.5}
-              step={0.5}
-              className={cn("w-18 h-8 text-center text-xs", {
-                "pointer-events-none opacity-50": isDone,
-              })}
-              value={time}
-              onChange={handleTimeChange}
+              min={taskDuration.min}
+              max={taskDuration.max}
+              step={taskDuration.step}
+              className="w-18 h-8 text-center text-xs"
+              disabled={isDone}
+              readOnly={isSaving}
+              value={draftTime ?? time}
+              onChange={(e) => setDraftTime(e.currentTarget.value)}
+              onBlur={() => void saveDuration()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.currentTarget.blur();
+              }}
             />
             <span
               className={cn("text-muted-foreground text-xs italic", {
@@ -396,7 +455,9 @@ function Todo({ orgId, id, isDone, description, time }: TodoProps) {
           <Button
             variant="ghost"
             size="sm"
-            onClick={handleDeleteClick}
+            disabled={isSaving}
+            onClick={() => void mutate(() => deleteTask({ orgId, id }))}
+            aria-label={`Remove ${description}`}
             title="Remove task"
             className="text-destructive hover:text-destructive/80 h-auto p-1"
           >
@@ -412,7 +473,7 @@ function Schedule({ schedule }: { schedule: GeneratedSchedule }) {
   return (
     <div className="flex flex-col gap-6 py-6" data-testid="schedule">
       <div className="space-y-4">
-        {schedule.tasks ? (
+        {schedule.tasks.length ? (
           schedule.tasks
             .map((task) => (
               <TaskCard
@@ -434,7 +495,7 @@ function Schedule({ schedule }: { schedule: GeneratedSchedule }) {
             })
         ) : (
           <div className="text-muted-foreground text-center">
-            OpenAI didn't return any Tasks. Try again.
+            This saved schedule has no tasks.
           </div>
         )}
       </div>

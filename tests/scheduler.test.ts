@@ -60,9 +60,19 @@ test("team scheduler isolates tasks, shares history and refunds a revoked reques
   await prisma.organizationMembership.create({
     data: { orgId, userId: member.id, role: "MEMBER" },
   });
-  await updateTask({ orgId, id: task.id, time: "3", isDone: true }, b);
+  for (const time of ["", "0", "1.25", "NaN", "24.5"]) {
+    await expect(
+      updateTask({ orgId, id: task.id, time }, b),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+    });
+  }
   expect(await getWorkspaceTasks({ orgId }, b)).toMatchObject([
-    { id: task.id, userId: owner.id, time: "3", isDone: true },
+    { id: task.id, time: task.time },
+  ]);
+  await updateTask({ orgId, id: task.id, time: "3.5", isDone: true }, b);
+  expect(await getWorkspaceTasks({ orgId }, b)).toMatchObject([
+    { id: task.id, userId: owner.id, time: "3.5", isDone: true },
   ]);
   await expect(deleteTask({ orgId, id: personal.id }, b)).rejects.toMatchObject(
     { statusCode: 404 },

@@ -1,5 +1,17 @@
 import * as z from "zod";
 
+export const taskDuration = { min: 0.5, max: 24, step: 0.5 } as const;
+
+export function isTaskDuration(value: string): boolean {
+  const hours = Number(value);
+  return (
+    /^\d+(?:\.\d+)?$/.test(value) &&
+    hours >= taskDuration.min &&
+    hours <= taskDuration.max &&
+    Number.isInteger(hours / taskDuration.step)
+  );
+}
+
 export type TaskPriority = z.infer<typeof taskPrioritySchema>;
 export const taskPrioritySchema = z.enum(["low", "medium", "high"]);
 

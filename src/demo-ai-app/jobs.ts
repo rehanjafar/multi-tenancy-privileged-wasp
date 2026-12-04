@@ -11,6 +11,7 @@ import {
   generation,
   generateScheduleWithGpt,
   reserveScheduleCredit,
+  requireSchedulerProvider,
 } from "./generation";
 
 const submission = generation.extend({ requestId: z.uuid() }).strict();
@@ -42,6 +43,7 @@ export async function queueSchedule(
         throw new HttpError(409, "Request ID unavailable");
       return prior.id;
     }
+    requireSchedulerProvider();
     const charged = await reserveScheduleCredit(db, requesterId);
     await db.scheduleRequest.create({
       data: { id, orgId, requesterId, hours, charged },

@@ -13,9 +13,10 @@ import {
   generation,
   generateScheduleWithGpt,
   reserveScheduleCredit,
+  requireSchedulerProvider,
 } from "./generation";
 import { ensureArgsSchemaOrThrowHttpError } from "../server/validation";
-import type { GeneratedSchedule } from "./schedule";
+import { isTaskDuration, type GeneratedSchedule } from "./schedule";
 
 import { requireWorkspaceMemberForWrite } from "../organizations/access";
 
@@ -24,7 +25,7 @@ const taskKey = scope.extend({ id: z.string().nonempty() });
 
 const creation = scope.extend({ description: z.string().trim().nonempty() });
 const update = taskKey.extend({
-  time: z.string().optional(),
+  time: z.string().refine(isTaskDuration).optional(),
   isDone: z.boolean().optional(),
 });
 type Session = { user?: { id: string } | null };
@@ -116,6 +117,7 @@ export const generateGptResponse: GenerateGptResponse<
   const { orgId, hours } = ensureArgsSchemaOrThrowHttpError(generation, input);
   const { tasks, charged } = await prisma.$transaction(async (db) => {
     await requireWorkspaceMemberForWrite(db, orgId, userId);
+    requireSchedulerProvider();
     const charged = await reserveScheduleCredit(db, userId);
     return { tasks: await db.task.findMany({ where: { orgId } }), charged };
   });

@@ -8,6 +8,8 @@ import {
 } from "../src/demo-ai-app/jobs";
 import { generateScheduleWithGpt } from "../src/demo-ai-app/generation";
 
+const providerEnv = vi.hoisted(() => ({ OPENAI_API_KEY: "test" }));
+
 vi.mock("../src/demo-ai-app/generation", async (original) => ({
   ...(await original<typeof import("../src/demo-ai-app/generation")>()),
   generateScheduleWithGpt: vi.fn(),
@@ -15,7 +17,7 @@ vi.mock("../src/demo-ai-app/generation", async (original) => ({
 vi.mock("wasp/server", async () => {
   const { PrismaClient } = await import("@prisma/client");
   return {
-    env: { OPENAI_API_KEY: "test" },
+    env: providerEnv,
     prisma: new PrismaClient(),
     HttpError: class extends Error {
       constructor(
@@ -30,6 +32,7 @@ vi.mock("wasp/server", async () => {
 const generate = vi.mocked(generateScheduleWithGpt);
 const plan = { tasks: [], taskItems: [] };
 beforeEach(() => {
+  providerEnv.OPENAI_API_KEY = "test";
   if (!new URL(process.env.DATABASE_URL!).pathname.endsWith("_test"))
     throw Error("Use a disposable _test database");
   generate.mockReset().mockResolvedValue(plan);
@@ -203,4 +206,16 @@ test("insufficient credit rolls back submission; subscribers receive no cancella
   await f.revoke();
   await f.run();
   expect(await f.credits()).toBe(0);
+});
+
+test("a missing provider does not queue a request or debit credits", async () => {
+  const { user, input, enqueue } = await fixture();
+  providerEnv.OPENAI_API_KEY = "";
+  await expect(enqueue()).rejects.toMatchObject({ statusCode: 503 });
+  expect(
+    await prisma.scheduleRequest.findUnique({ where: { id: input.requestId } }),
+  ).toBeNull();
+  expect(
+    (await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).credits,
+  ).toBe(user.credits);
 });

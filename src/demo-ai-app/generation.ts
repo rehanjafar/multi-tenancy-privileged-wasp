@@ -6,7 +6,13 @@ import * as z from "zod";
 import { SubscriptionStatus } from "../payment/plans";
 import { type GeneratedSchedule, generatedScheduleSchema } from "./schedule";
 
-const openAi = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+export function requireSchedulerProvider() {
+  const apiKey = env.OPENAI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new HttpError(503, "Schedule generation is not configured.");
+  }
+  return apiKey;
+}
 export const generation = z.object({
   orgId: z.uuid(),
   hours: z.number().min(1).max(24),
@@ -50,6 +56,7 @@ export async function generateScheduleWithGpt(
     time,
   }));
 
+  const openAi = new OpenAI({ apiKey: requireSchedulerProvider() });
   const completion = await openAi.chat.completions.create({
     model: "gpt-6-luna",
     reasoning_effort: "none",
