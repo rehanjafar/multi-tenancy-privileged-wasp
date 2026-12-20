@@ -1,16 +1,11 @@
-# Open SaaS
+# Repository guidance
 
-This is SaaS boilerplate starter kit built on top of Wasp, a batteries-included framework for building full-stack web apps with React, Node.js, and Prisma.
+For Open SaaS or Wasp behavior, fetch the relevant raw Markdown documentation from https://docs.opensaas.sh/llms.txt; use https://wasp.sh/llms.txt when Open SaaS does not cover it. Keep documentation reads scoped to the task.
 
-## Documentation
+Preserve workspace isolation and the membership rechecks around background work. Do not treat frontend visibility as authorization.
 
-### Open SaaS
+Use `.github/workflows/verify.yml` for the verified setup and commands. It checks both scheduler and fieldnotes against PostgreSQL, builds/compiles Wasp, checks scheduler migrations or module parity, and runs integration tests. A check on only one app is not evidence for both.
 
-Always fetch and verify your knowledge against the Open SaaS documentation before taking on tasks, answering questions, or doing any development work in this project:
+Define an observable completion criterion before a behavior change. Use a small regression test or a real interaction when it provides meaningful evidence. Report checks actually run and any blockers; do not weaken checks to obtain a pass.
 
-1. Fetch the Open SaaS documentation map from the [LLMs.txt index](https://docs.opensaas.sh/llms.txt). The map contains raw markdown file GitHub URLs of all documentation sections.
-2. Fetch the guides relevant to the current task or query from those raw.githubusercontent.com URLs directly - do NOT use HTML page URLs.
-
-### Wasp
-
-Remember, this template is built on the Wasp framework. If, at any time, the Open SaaS docs fail to provide enough information about a certain feature, make sure to check out the Wasp docs [LLMs.txt index](https://wasp.sh/llms.txt).
+Keep persistent instructions limited to project facts, constraints and commands that are not reliably discoverable. Put enforceable requirements in tests or CI, and read detailed documentation only when relevant.
